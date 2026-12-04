@@ -14,7 +14,7 @@ Cüzdan; kart harcamalarını, taksitleri, gelirleri ve borçları takip eden k�
 ## 1. Uygulamayı yayınla (GitHub Pages, ~5 dk)
 
 1. github.com'da oturum aç. Ardından **New repository** ile yeni bir depo aç. Adı örneğin `cuzdan` olabilir, türü **Public** olsun. İçinde yalnızca kod olacağı için herkese açık olması sorun değil.
-2. **Add file → Upload files** ile zip'teki dosyaların hepsini yükle: `index.html, app.js, core.js, io.js, sync.js, sw.js, manifest.webmanifest, icon-192.png, icon-512.png`. Yükledikten sonra **Commit changes** de.
+2. **Add file → Upload files** ile zip'teki dosyaların hepsini yükle: `index.html, app.js, core.js, io.js, sync.js, sw.js, manifest.webmanifest, icon-192.png, icon-512.png` ve `vendor` klasörü (PDF okuyucu). Klasörü sürükleyip bırakabilirsin. Yükledikten sonra **Commit changes** de.
 3. Deponun **Settings → Pages** bölümüne gir. **Branch: main / (root)** seçip **Save** de.
 4. 1–2 dakika içinde adresin hazır olur: `https://KULLANICIADIN.github.io/cuzdan/`
 
@@ -53,10 +53,13 @@ Uygulama yalnızca `drive.file` iznini ister. Bu izinle Drive'ında **sadece ken
 ## Günlük kullanım
 
 - **Harcama ekle:** Sağ alttaki **+** düğmesine bas. Tutarı ve işyerini yaz. Kategori, geçmiş kayıtlarına bakılarak otomatik önerilir. Taksitliyse taksit sayısını seç. Taksitlerin ayları kendiliğinden açılır.
-- **Ekstre:** İnternet şubesinden ekstreyi Excel olarak indir ve **Daha fazla → Ekstre içe aktar** ile yükle.
-  - Daha önce girdiğin kayıtlar ve zaten takip ettiğin taksitler tekrar eklenmez.
-  - Ödeme ve iade satırları varsayılan olarak seçili gelmez.
-  - Ekstre PDF ise satırları kopyalayıp **Yapıştır** alanına yapıştırabilirsin.
+- **Ekstre:** Ekstreyi PDF olarak indir ve **Daha fazla → Ekstre içe aktar** ile yükle.
+  - Ziraat ve Yapı Kredi PDF ekstreleri doğrudan tanınır: banka, kart(lar), dönem ve taksitler kendiliğinden bulunur.
+  - Uygulama ekstreyi kendi içinde sağlamasını yaparak kontrol eder: önceki borç + harcamalar − ödemeler = dönem borcu.
+  - Daha önce girdiğin kayıtlar tekrar eklenmez. Taksit planların ekstreyle karşılaştırılır: eksik planlar eklenir, hatalı olanlar düzeltilir, ekstrede görünmeyenler için silme önerilir.
+  - Ödeme ve iade satırları eklenmez.
+  - Kategoriler geçmiş seçimlerinden otomatik gelir. Değiştirdiğin her kategori, bir sonraki ekstrede öğrenilmiş olarak gelir.
+  - Excel/CSV ekstre ya da kopyala-yapıştır da çalışır; o durumda sütunları bir kez seçmen gerekir.
 - **Eşitleme:** Sağ üstteki etiket durumu gösterir.
   - Google oturumu yaklaşık 1 saat geçerli. Oturum açıkken değişiklikler birkaç saniye içinde kendiliğinden Drive'a gider.
   - Süre dolunca etikette "Eşitlemek için dokun" yazar. Bir dokunuş yeter.
@@ -66,7 +69,7 @@ Uygulama yalnızca `drive.file` iznini ister. Bu izinle Drive'ında **sadece ken
 
 ## Kontrol etmen gerekenler
 
-- **Kesim günleri:** Ziraat için verinden 13 olarak çıkarıldı (14 Mart → Nisan dönemi). Yapı Kredi ve Vakıf için de şimdilik 13 yazılı. Gerçek kesim günlerini **Ayarlar → Kartlar** bölümünde düzelt.
+- **Kesim günleri:** Ziraat ve Yapı Kredi için her ekstre yüklemesinde kendiliğinden güncellenir (ekstredeki bu ve sonraki kesim tarihlerinden). Vakıf için şimdilik 13 yazılı; **Ayarlar → Kartlar** bölümünden düzelt.
 - **Mayıs–Eylül 2026:** Excel'deki YILLIK sayfasında bu ayların toplamları elle yazılmıştı ve detay satırlarının bir kısmı yoktu. Toplamlar aynı kalsın diye her aya bir "Excel'den aktarılan dönem toplamı (detaysız)" kaydı eklendi.
 - **Eski taksitler:** Excel'deki 15 taksit planı aktarıldı. Bunların Kasım 2026 öncesine düşen taksitleri özetlere katılmadı, çünkü Excel'de de sayılmamışlardı. Taksitlere kategori atanmamış. İstersen birine dokunup kategori seçebilirsin.
 

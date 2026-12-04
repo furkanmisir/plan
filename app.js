@@ -30,6 +30,7 @@
   const cards = () => S.settings.cards || [];
   const accName = (id) => id === 'cash' ? 'Nakit' : ((cards().find(c => c.id === id) || {}).name || id);
   const cats = () => S.settings.categories || [];
+  const cardLabel = (l4) => { const n = (S.settings.cardLabels || {})[l4]; return n ? `(${n})` : '•' + l4; };
 
   /** Değişiklik: koleksiyona kayıt ekle/güncelle */
   function upsert(col, rec) {
@@ -212,7 +213,7 @@
 
   // ---------- HARCAMALAR ----------
   function txItem(t, inst) {
-    const sub = [accName(t.account), t.category || 'Kategorisiz'];
+    const sub = [accName(t.account) + (t.card ? ' ' + cardLabel(t.card) : ''), t.category || 'Kategorisiz'];
     if (inst) sub.unshift(`Taksit ${inst.k}/${inst.n}`);
     else if ((t.inst | 0) > 1) sub.unshift(`${t.inst} taksit`);
     if (t.note && !inst) sub.push(t.note);
@@ -457,19 +458,86 @@
     const accs = cards();
     v.innerHTML = `<div class="card"><h2>1 · Kart ve dosya</h2>
       <div class="field"><label>Hangi kartın ekstresi?</label><div class="chips" id="iAcc">${accs.map(a => `<button class="chip ${a.id === imp.account ? 'on' : ''}" data-v="${a.id}">${esc(a.name)}</button>`).join('')}</div></div>
-      <div class="row" style="flex-wrap:wrap"><label class="btn primary">${ic('imp')} Dosya seç (.xlsx, .xls, .csv)<input type="file" id="iFile" accept=".xlsx,.xls,.csv,.txt,.html,.htm" hidden></label><span class="muted small">${esc(imp.source)}</span></div>
+      <div class="row" style="flex-wrap:wrap"><label class="btn primary">${ic('imp')} Ekstre seç (PDF, Excel, CSV)<input type="file" id="iFile" accept=".pdf,.xlsx,.xls,.csv,.txt,.html,.htm" hidden></label><span class="muted small">${esc(imp.source)}</span></div>
       <details style="margin-top:12px" ${imp.source === 'yapıştırılan metin' ? 'open' : ''}><summary class="small" style="cursor:pointer">…ya da satırları yapıştır (PDF / internet şubesi tablosu)</summary>
         <textarea class="paste field" id="iPaste" style="width:100%;margin-top:8px;border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--bg)" placeholder="05.11.2026  MIGROS KOCAELI  1.234,56&#10;06.11.2026  TRENDYOL 2/6  450,00"></textarea>
         <button class="btn" id="iPasteGo">Yapıştırılanı oku</button></details>
-      <p class="tiny muted" style="margin-bottom:0">Dosya bu cihazda okunur, hiçbir yere gönderilmez. Taksit satırları (“2/6” gibi) otomatik tanınır; mevcut taksit planınla eşleşenler tekrar eklenmez.</p></div>
+      <p class="tiny muted" style="margin-bottom:0">Dosya bu cihazda okunur, hiçbir yere gönderilmez. Ziraat ve Yapı Kredi PDF ekstreleri doğrudan tanınır: banka, kart, dönem ve taksitler otomatik bulunur; mevcut kayıtların ve taksit planlarının üzerinden geçilip eksikler eklenir, hatalı planlar düzeltilir.</p></div>
       <div id="iStep2"></div>`;
-    $$('#iAcc .chip', v).forEach(b => b.onclick = () => { imp.account = b.dataset.v; imp.map = loadMap(imp.account) || imp.map; recompute(); render(); });
-    $('#iFile', v).onchange = async (e) => {
-      const f = e.target.files[0]; if (!f) return;
-      try { const r = await IO.readAnyFile(f); setRows(r.sheets, f.name); } catch (err) { toast(err.message, 6000); }
-    };
+    $$('#iAcc .chip', v).forEach(b => b.onclick = () => { imp.account = b.dataset.v; if (imp.mode === 'stmt') imp.cands = C.statementToCandidates(imp.st, imp.account, S); else { imp.map = loadMap(imp.account) || imp.map; recompute(); } render(); });
+    $('#iFile', v).onchange = async (e) => { const f = e.target.files[0]; if (f) openFile(f); };
     $('#iPasteGo', v).onclick = () => { const t = $('#iPaste', v).value; if (!t.trim()) return toast('Önce satırları yapıştırın.'); setRows([IO.readDelimited(t)], 'yapıştırılan metin'); };
-    if (imp.sheets) step2($('#iStep2', v));
+    if (imp.mode === 'stmt') stepStmt($('#iStep2', v));
+    else if (imp.sheets) step2($('#iStep2', v));
+  }
+  async function openFile(f, password) {
+    const imp = ui.imp;
+    try {
+      toast('Okunuyor…', 1200);
+      const r = await IO.readAnyFile(f, { password });
+      if (r.kind === 'pdf') {
+        const st = C.parseStatement(r.lines);
+        if (st.rows.length && st.period) {
+          imp.mode = 'stmt'; imp.st = st; imp.source = f.name;
+          imp.account = C.accountForBank(S.settings, st.bank) || imp.account;
+          imp.cands = C.statementToCandidates(st, imp.account, S); render(); return;
+        }
+        toast('Bu PDF tanınan bir ekstre biçiminde değil; sütunları elle seçin.', 4000);
+      }
+      imp.mode = 'cols'; setRows(r.sheets, f.name);
+    } catch (err) {
+      if (err.needPassword) {
+        sheet(`<h3>PDF parolası</h3><p class="small muted">${esc(err.message)} Bankanın ekstre parolasını girin (genelde e-postada yazar). Parola kaydedilmez.</p><div class="field"><input id="pp" type="password" autocomplete="off"></div><div class="actions"><button class="btn" data-close>Vazgeç</button><button class="btn primary" id="ppGo">Aç</button></div>`,
+          (el, close) => { setTimeout(() => $('#pp', el).focus(), 50); $('#ppGo', el).onclick = () => { const p = $('#pp', el).value; close(); openFile(f, p); }; });
+      } else toast('Okunamadı: ' + err.message, 6000);
+    }
+  }
+  const BANK_NAMES = { ziraat: 'Ziraat Bankası', yapikredi: 'Yapı Kredi', vakif: 'VakıfBank' };
+  const STATUS = {
+    new: ['Yeni', 'acc'], duplicate: ['Zaten kayıtlı', ''], 'maybe-duplicate': ['Benzer kayıt var', 'warn'], 'known-plan': ['Plan doğru', ''],
+    credit: ['Ödeme / iade', ''], 'plan-fix': ['Planı düzelt', 'warn'], 'plan-missing': ['Ekstrede yok → sil', 'neg'], 'tx-missing': ['Ekstrede yok', 'warn']
+  };
+  function stepStmt(box) {
+    const imp = ui.imp, st = imp.st, cands = imp.cands;
+    const ok = st.check && Math.abs(st.check.diff) < 0.01;
+    const order = { 'plan-missing': 0, 'tx-missing': 1, 'plan-fix': 2, new: 3, 'maybe-duplicate': 4, 'known-plan': 5, duplicate: 6, credit: 7 };
+    const rows = cands.map((c, i) => ({ c, i })).sort((a, b) => (order[a.c.status] - order[b.c.status]) || ((!!b.c.ins) - (!!a.c.ins)) || a.c.date.localeCompare(b.c.date));
+    const cnt = (f) => cands.filter(c => c.include && f(c)).length;
+    const nNew = cnt(c => c.status !== 'plan-fix' && !/missing/.test(c.status) && !c.ins && !c.trackOnly), nPlan = cnt(c => c.ins && c.status !== 'plan-fix' && !c.trackOnly && !/missing/.test(c.status)),
+      nFix = cnt(c => c.status === 'plan-fix' || c.trackOnly), nDel = cnt(c => /missing/.test(c.status));
+    const groups = {}; for (const c of cands) groups[c.status] = (groups[c.status] || 0) + 1;
+    const tot = C.live(S.tx).find(t => t.src === 'excel-total' && t.period === st.period);
+    box.innerHTML = `<div class="card"><h2>2 · Ekstre</h2>
+      <div class="row" style="flex-wrap:wrap;gap:6px 14px"><b>${esc(BANK_NAMES[st.bank] || 'Banka tanınmadı')}</b><span class="muted small">Hesap kesim ${fmtDate(st.cut)} → <b>${C.periodLabel(st.period)}</b> dönemi</span>${st.due ? `<span class="muted small">Son ödeme ${fmtDate(st.due)}</span>` : ''}</div>
+      <div class="small muted" style="margin:6px 0 10px">Kartlar: ${st.cards.map(c => esc(cardLabel(c))).join(', ') || '—'}</div>
+      ${st.check ? `<div class="notice ${ok ? 'info' : 'err'} small">${ok ? '✓ Ekstre tutarlı okundu' : `⚠ ${tl(Math.abs(st.check.diff))} fark var — bazı satırlar okunamamış olabilir, eklemeden önce kontrol edin`}: önceki borç ${tl(st.check.prev)} + harcamalar ${tl(st.check.debit)} − ödemeler ${tl(st.check.credit)} = dönem borcu ${tl(st.check.debt)}</div>` : ''}
+      ${imp.account ? '' : '<div class="notice err small">Bu banka için Ayarlar\'da kart bulunamadı. Yukarıdan hangi karta yazılacağını seçin.</div>'}
+      ${tot ? `<div class="notice small">${C.periodLabel(st.period)} için Excel'den gelen detaysız toplam (${tl(tot.amount)}) bu ekstrenin tutarı kadar azaltılacak; çift sayılmaz.</div>` : ''}
+      <div class="small">${Object.entries(groups).sort((a, b) => order[a[0]] - order[b[0]]).map(([k, n]) => `<span class="badge ${STATUS[k][1]}" style="margin:0 4px 4px 0">${STATUS[k][0]}: ${n}</span>`).join('')}</div></div>
+      <div class="card"><h2>3 · Kontrol et</h2>
+      <div class="tbl-wrap"><table class="tbl import-tbl"><thead><tr><th></th><th>Tarih</th><th>Açıklama</th><th>Kategori</th><th style="text-align:right">Tutar</th><th>Durum</th></tr></thead><tbody>
+      ${rows.map(({ c, i }) => `<tr class="${c.include ? '' : 'off'}"><td><input type="checkbox" data-inc="${i}" ${c.include ? 'checked' : ''} ${c.status === 'known-plan' && !c.trackOnly || c.status === 'credit' ? 'disabled' : ''}></td>
+        <td class="num">${c.date ? c.date.split('-').reverse().join('.') : ''}</td>
+        <td style="white-space:normal;min-width:190px;max-width:320px" title="${esc(c.desc)}">${esc(c.merchant)}${c.ins ? ` <span class="badge acc">${c.ins.k}/${c.ins.n}</span>` : ''}${c.card ? ` <span class="tiny faint">${esc(cardLabel(c.card))}</span>` : ''}
+          ${c.status === 'plan-fix' ? `<div class="tiny muted">plan: ${C.periodShort(c.fixFrom.period)} başlangıç, toplam ${nf2.format(c.fixFrom.amount)} → ${C.periodShort(c.startPeriod)}, ${nf2.format(c.total)}</div>` : c.ins && c.status === 'new' ? `<div class="tiny muted">yeni plan: ${C.periodShort(c.startPeriod)} – ${C.periodShort(C.addMonths(c.startPeriod, c.ins.n - 1))}</div>` : c.status === 'plan-missing' ? '<div class="tiny muted">bu dönemde taksiti olmalıydı ama ekstrede yok</div>' : ''}</td>
+        <td>${/missing|credit/.test(c.status) ? esc(c.category || '') : `<select data-cat="${i}"><option value="">—</option>${cats().map(k => `<option ${k === c.category ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select>`}</td>
+        <td class="r num">${nf2.format(c.amount)}${c.ins && c.total ? `<div class="tiny faint">toplam ${nf0.format(c.total)}</div>` : ''}</td><td><span class="badge ${STATUS[c.status][1]}">${STATUS[c.status][0]}</span></td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="small muted" style="margin-top:10px">${[nNew && nNew + ' yeni harcama', nPlan && nPlan + ' yeni taksit planı', nFix && nFix + ' plan düzeltmesi', nDel && nDel + ' kayıt silinecek'].filter(Boolean).join(' · ') || 'Yapılacak değişiklik yok — bu ekstre zaten kayıtlı.'}</div>
+      <div class="actions"><button class="btn" id="iReset">Vazgeç</button><button class="btn primary" id="iGo" ${nNew + nPlan + nFix + nDel && imp.account ? '' : 'disabled'}>Uygula</button></div>
+      <p class="tiny muted">Kategoriler geçmişteki seçimlerinden öğrenilir; burada değiştirdiğin her kategori bir dahaki ekstrede otomatik gelir.</p></div>`;
+    $$('[data-inc]', box).forEach(c => c.onchange = () => { cands[+c.dataset.inc].include = c.checked; render(); });
+    $$('[data-cat]', box).forEach(s => s.onchange = () => { cands[+s.dataset.cat].category = s.value; });
+    $('#iReset', box).onclick = () => { ui.imp = null; render(); };
+    $('#iGo', box).onclick = () => {
+      const now = Date.now();
+      const r = C.applyCandidates(S, cands, now, { period: st.period });
+      const card = cards().find(k => k.id === imp.account);
+      if (card) { card.cuts = [...new Set([...(card.cuts || []), st.cut, st.nextCut].filter(Boolean))].sort().slice(-24); if (st.cut) card.cutDay = +st.cut.slice(8); touchSettings(); }
+      ui.imp = null; ui.period = st.period;
+      commit([r.added && r.added + ' kayıt eklendi', r.fixed && r.fixed + ' plan düzeltildi', r.removed && r.removed + ' kayıt silindi'].filter(Boolean).join(', ') || 'Tamam.');
+      location.hash = '#harcamalar';
+    };
   }
   const loadMap = (acc) => { try { return JSON.parse(localStorage.getItem('cuzdan.map.' + acc)); } catch { return null; } };
   function setRows(sheets, source) {
@@ -481,7 +549,7 @@
     const saved = loadMap(imp.account);
     const g = C.guessColumns(sheets[best]);
     imp.map = g.date >= 0 && g.amount >= 0 ? g : (saved || g);
-    imp.period = null; recompute(); render();
+    imp.period = null; imp.mode = 'cols'; recompute(); render();
   }
   function recompute() {
     const imp = ui.imp; if (!imp.sheets) return;
@@ -499,7 +567,6 @@
     const cands = imp.cands || [];
     const pers = []; for (let k = -3; k <= 2; k++) pers.push(C.addMonths(imp.period, k));
     const sel = cands.filter(c => c.include);
-    const STATUS = { new: ['Yeni', 'acc'], duplicate: ['Zaten kayıtlı', ''], 'maybe-duplicate': ['Benzer kayıt var', 'warn'], 'known-plan': ['Mevcut taksit', ''], credit: ['Ödeme / iade', 'neg'] };
     box.innerHTML = `<div class="card"><h2>2 · Sütunlar</h2>
       ${imp.sheets.length > 1 ? `<div class="field"><label>Sayfa / tablo</label><select id="iSh">${imp.sheets.map((s, i) => `<option value="${i}" ${i === imp.sheetIdx ? 'selected' : ''}>${i + 1}. (${s.length} satır)</option>`).join('')}</select></div>` : ''}
       <div class="two"><div class="field"><label>Tarih sütunu</label><select data-col="date">${colOpts(imp.map.date)}</select></div><div class="field"><label>Tutar sütunu</label><select data-col="amount">${colOpts(imp.map.amount)}</select></div></div>
@@ -523,8 +590,7 @@
     if ($('#iAll', box)) $('#iAll', box).onchange = (e) => { cands.forEach(c => c.include = e.target.checked); render(); };
     if ($('#iReset', box)) $('#iReset', box).onclick = () => { ui.imp = null; render(); };
     if ($('#iGo', box)) $('#iGo', box).onclick = () => {
-      const now = Date.now(); let n = 0;
-      for (const c of cands) if (c.include) { const t = C.candidateToTx(c, now); S.tx.push(t); n++; }
+      const r = C.applyCandidates(S, cands, Date.now(), { period: imp.period }); const n = r.added + r.fixed;
       localStorage.setItem('cuzdan.map.' + imp.account, JSON.stringify({ header: imp.map.header, date: imp.map.date, desc: imp.map.desc, amount: imp.map.amount }));
       ui.imp = null; ui.period = imp.period; commit(n + ' kayıt eklendi.'); location.hash = '#harcamalar';
     };
@@ -537,7 +603,8 @@
       <div class="card"><h2>Kartlar</h2>
         <p class="small muted" style="margin-top:0">Kesim günü: o günden <i>sonraki</i> harcamalar bir sonraki ayın ekstresine yazılır. (Ör. kesim 13 → 14 Mart'taki harcama Nisan dönemi.)</p>
         <div class="list">${cards().map(k => `<div class="item" style="cursor:default"><input data-cn="${k.id}" value="${esc(k.name)}" class="grow" style="border:1px solid var(--line);border-radius:8px;padding:7px 9px;background:var(--bg)"><label class="small muted">Kesim</label><input data-cd="${k.id}" type="number" min="1" max="31" value="${k.cutDay || ''}" style="width:62px;border:1px solid var(--line);border-radius:8px;padding:7px;background:var(--bg)"><button class="icon-btn" data-cx="${k.id}" aria-label="Kartı sil">${ic('trash')}</button></div>`).join('')}</div>
-        <button class="btn sm" id="cAdd" style="margin-top:8px">${ic('plus')} Kart ekle</button></div>
+        <button class="btn sm" id="cAdd" style="margin-top:8px">${ic('plus')} Kart ekle</button>
+        ${(() => { const l4 = [...new Set(C.live(S.tx).map(t => t.card).filter(Boolean))].sort(); return l4.length ? `<hr class="s"><div class="small muted" style="margin-bottom:6px">Ekstrelerde görülen kart numaraları — ek kartlara isim verebilirsin (ör. “Eşim”).</div><div class="list">${l4.map(n => `<div class="item" style="cursor:default"><span class="num grow">•••• ${n}</span><input data-cl="${n}" value="${esc((S.settings.cardLabels || {})[n] || '')}" placeholder="isim" style="width:150px;border:1px solid var(--line);border-radius:8px;padding:7px 9px;background:var(--bg)"></div>`).join('')}</div>` : ''; })()}</div>
       <div class="card"><h2>Kategoriler</h2>
         <div class="chips">${cats().map(k => `<span class="chip" style="cursor:default">${esc(k)} <button class="icon-btn" style="padding:0 0 0 4px" data-kr="${esc(k)}" aria-label="Yeniden adlandır">✎</button><button class="icon-btn" style="padding:0 0 0 2px" data-kx="${esc(k)}" aria-label="Sil">×</button></span>`).join('')}</div>
         <div class="row" style="margin-top:10px"><input id="kNew" placeholder="Yeni kategori" class="grow" style="border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--bg)"><button class="btn sm" id="kAdd">Ekle</button></div></div>
@@ -560,6 +627,7 @@
       if (used) return toast(`Bu kartta ${used} kayıt var; önce kayıtları başka karta taşıyın veya kartın adını değiştirin.`, 4500);
       if (await confirmBox('Kart silinsin mi?', 'Sil')) { S.settings.cards = cards().filter(x => x.id !== b.dataset.cx); touchSettings(); commit(); }
     });
+    $$('[data-cl]', v).forEach(i => i.onchange = () => { S.settings.cardLabels = { ...(S.settings.cardLabels || {}), [i.dataset.cl]: i.value.trim() }; if (!i.value.trim()) delete S.settings.cardLabels[i.dataset.cl]; touchSettings(); commit(); });
     $('#cAdd', v).onclick = () => { S.settings.cards.push({ id: 'k' + C.uid(), name: 'Yeni kart', cutDay: 13 }); touchSettings(); commit(); };
     // kategoriler
     $('#kAdd', v).onclick = () => { const n = C.trUpper($('#kNew', v).value.trim()); if (!n) return; if (cats().includes(n)) return toast('Zaten var.'); S.settings.categories.push(n); touchSettings(); commit(); };

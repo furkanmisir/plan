@@ -103,15 +103,34 @@
     return m ? [m[1], m[2], m[3]] : [l.trim()];
   }
 
-  async function readAnyFile(file) {
+  async function readAnyFile(file, opts) {
     const buf = await file.arrayBuffer(); const head = new Uint8Array(buf.slice(0, 8));
     if (head[0] === 0x50 && head[1] === 0x4b) return { kind: 'xlsx', sheets: await readXlsx(buf) };
     if (head[0] === 0xd0 && head[1] === 0xcf) throw new Error('Bu eski Excel (.xls) biçiminde. Dosyayı Excel/Google E-Tablolar ile açıp .xlsx olarak kaydedin ya da tablo satırlarını kopyalayıp "Yapıştır" alanına yapıştırın.');
-    if (head[0] === 0x25 && head[1] === 0x50) throw new Error('PDF dosyaları doğrudan okunamıyor. PDF\'i açıp işlem satırlarını seçin, kopyalayın ve "Yapıştır" alanına yapıştırın.');
+    if (head[0] === 0x25 && head[1] === 0x50) { const lines = await readPdfLines(buf, opts && opts.password); return { kind: 'pdf', lines, sheets: [lines.map(l => l.cells)] }; }
     let text = new TextDecoder('utf-8').decode(buf);
     if (text.includes('�')) text = new TextDecoder('windows-1254').decode(buf);
     if (/<table/i.test(text)) return { kind: 'html', sheets: readHtmlTables(text) };
     return { kind: 'csv', sheets: [readDelimited(text)] };
+  }
+
+  // ---------- PDF (pdf.js, uygulamanın içinde; dosya cihazdan çıkmaz) ----------
+  let pdfjsP = null;
+  function loadPdfjs() {
+    if (!pdfjsP) pdfjsP = import(new URL('vendor/pdf.min.mjs', location.href).href).then(m => { m.GlobalWorkerOptions.workerSrc = new URL('vendor/pdf.worker.min.mjs', location.href).href; return m; });
+    return pdfjsP;
+  }
+  async function readPdfLines(buf, password) {
+    const pdfjs = await loadPdfjs();
+    let doc;
+    try { doc = await pdfjs.getDocument({ data: new Uint8Array(buf), password: password || undefined, isEvalSupported: false, disableFontFace: true }).promise; }
+    catch (e) { if (e && e.name === 'PasswordException') { const err = new Error(password ? 'PDF parolası yanlış.' : 'Bu PDF parolalı.'); err.needPassword = true; throw err; } throw e; }
+    const pages = [];
+    for (let p = 1; p <= doc.numPages; p++) {
+      const tc = await (await doc.getPage(p)).getTextContent();
+      pages.push(tc.items.map(i => ({ s: i.str, x: i.transform[4], y: i.transform[5], w: i.width })));
+    }
+    return self.Core.itemsToLines(pages);
   }
 
   // ---------- XLSX yazma (sıkıştırmasız ZIP) ----------
